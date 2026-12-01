@@ -595,7 +595,17 @@ def test_backup_image_removes_unused_inherited_privilege_helper() -> None:
     removal = "rm -f /usr/local/bin/gosu"
     assert removal in dockerfile
     assert "test ! -e /usr/local/bin/gosu" in dockerfile
-    assert "openssl=3.5.8-r0" in dockerfile
+    for package in ("openssl", "libcrypto3", "libssl3"):
+        assert f"{package}=3.5.9-r1" in dockerfile
+    for pin in (
+        "krb5-libs=1.22.3-r0",
+        "libxml2=2.13.9-r2",
+        "libxslt=1.1.43-r4",
+        "musl=1.2.5-r24",
+        "musl-utils=1.2.5-r24",
+        "zlib=1.4-r0",
+    ):
+        assert pin in dockerfile
     assert dockerfile.index(removal) < dockerfile.index("USER 568:568")
     assert 'ENTRYPOINT ["/opt/powermeter/entrypoint.sh"]' in dockerfile
 
@@ -618,7 +628,7 @@ def test_api_image_uses_the_zero_finding_alpine_base_and_pinned_ocr() -> None:
     assert dockerfile.count(f"FROM {base}") == 2
     assert "slim-bookworm" not in dockerfile
     assert "/sbin/apk add --no-cache" in dockerfile
-    assert "openssl=3.5.8-r0" in dockerfile
+    assert "openssl=3.5.9-r1" in dockerfile
     assert "sqlite-libs=3.53.4-r0" in dockerfile
     assert "tesseract-ocr=5.5.1-r0" in dockerfile
     assert "tesseract-ocr-data-eng=5.5.1-r0" in dockerfile
@@ -654,8 +664,8 @@ def test_gateway_image_removes_unneeded_file_capability_and_is_release_owned() -
         "sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648"
     )
     builder = (
-        "golang:1.26.6-alpine3.23@"
-        "sha256:5978cc992ad5ef96a7469713c8af849c1433824761ce3be2c56381403cd8d9a3"
+        "golang:1.26.11-alpine3.23@"
+        "sha256:23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc2db80e1050b5219ca2a"
     )
     assert dockerfile.count(f"FROM {base}") == 1
     assert dockerfile.count(f"FROM {builder} AS builder") == 1
@@ -666,20 +676,26 @@ def test_gateway_image_removes_unneeded_file_capability_and_is_release_owned() -
     assert dockerfile.count("-tags=nobadger,nomysql,nopgx") == 2
     assert "cmp -s /out/caddy.first /out/caddy.second" in dockerfile
     assert "-buildid=" in dockerfile
-    assert "go1.26.6" in dockerfile
-    assert "v2.11.4-pmv2.1" in dockerfile
-    assert "h1:XKxkMTgNSizEvKG6QHue6cAsFOteU2qA61w2tKkCWi0=" in dockerfile
+    assert "go1.26.11" in dockerfile
+    assert "v2.11.9-pmv2.1" in dockerfile
+    assert "h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE=" in dockerfile
+    assert "grep -Fx 'golang.org/x/mod v0.42.0' /out/modules.txt" in dockerfile
     for module in (
-        "golang.org/x/mod v0.40.0",
-        "golang.org/x/net v0.58.0",
-        "golang.org/x/text v0.41.0",
-        "google.golang.org/grpc v1.83.2",
+        "golang.org/x/net v0.62.0",
+        "golang.org/x/text v0.44.0",
+        "google.golang.org/grpc v1.85.0",
     ):
         assert module in go_mod
         assert module in dockerfile
-    assert go_mod.startswith("module github.com/mhilton7/power-monitor-v2/gateway\n\ngo 1.26.6\n")
+    assert go_mod.startswith("module github.com/mhilton7/power-monitor-v2/gateway\n\ngo 1.26.11\n")
     assert '_ "time/tzdata"' in main_go
-    for package in ("c-ares=1.34.8-r0", "curl=8.22.0-r0", "libcurl=8.22.0-r0"):
+    for package in (
+        "c-ares=1.34.9-r0",
+        "curl=8.23.0-r0",
+        "libcurl=8.23.0-r0",
+        "musl=1.2.5-r24",
+        "musl-utils=1.2.5-r24",
+    ):
         assert package in dockerfile
     for license_file in (
         "CADDY-LICENSE.txt",
@@ -733,7 +749,7 @@ def test_gateway_image_removes_unneeded_file_capability_and_is_release_owned() -
         "caddy version",
         "caddy list-modules --skip-standard",
         "caddy validate",
-        "v2.11.4-pmv2.1 v2.11.4 h1:XKxkMTgNSizEvKG6QHue6cAsFOteU2qA61w2tKkCWi0=",
+        "v2.11.9-pmv2.1 v2.11.9 h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE=",
     ):
         assert value in runtime
 
@@ -969,10 +985,25 @@ def test_frontend_uses_clean_runtime_base_and_ci_scans_every_final_image() -> No
     )
     assert dockerfile.count(f"FROM {runtime_base}") == 1
     assert "1.28.0-alpine3.21" not in dockerfile
-    assert "libcrypto3=3.5.8-r0" in dockerfile
-    assert "libssl3=3.5.8-r0" in dockerfile
-    assert dockerfile.index("USER root") < dockerfile.index("libcrypto3=3.5.8-r0")
-    assert dockerfile.index("libssl3=3.5.8-r0") < dockerfile.index("USER 101")
+    assert "apk del --no-network" in dockerfile
+    obsolete_modules = (
+        "nginx-module-geoip nginx-module-image-filter nginx-module-njs nginx-module-xslt"
+    )
+    assert obsolete_modules in dockerfile
+    for package in (
+        "nginx=1.30.8-r0",
+        "brotli-libs=1.2.1-r0",
+        "curl=8.23.0-r0",
+        "libcurl=8.23.0-r0",
+        "libcrypto3=3.5.9-r1",
+        "libssl3=3.5.9-r1",
+        "musl-utils=1.2.6-r3",
+        "pcre2=10.49-r0",
+        "zlib=1.4-r0",
+    ):
+        assert package in dockerfile
+    assert dockerfile.index("USER root") < dockerfile.index("libcrypto3=3.5.9-r1")
+    assert dockerfile.index("libssl3=3.5.9-r1") < dockerfile.index("USER 101")
     assert dockerfile.index(f"FROM {runtime_base}") < dockerfile.index("USER 101")
 
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -1015,11 +1046,11 @@ def test_truenas_operator_bundle_is_fail_closed_and_complete() -> None:
     assert "prepare-host.sh" not in installation
     assert "pm-protocol/1.0.0" in installation
     assert "authenticated PZEM-004T readings" in installation
-    assert "$Tag = 'v0.1.0-rc.31'" in installation
+    assert "$Tag = 'v0.1.0-rc.32'" in installation
     assert "$env:TEMP" in installation
     assert "[guid]::NewGuid().ToString('N')" in installation
     assert "Join-Path $HOME" not in installation
-    assert "signed v0.1.0-rc.31 release" in normalized_installation
+    assert "signed v0.1.0-rc.32 release" in normalized_installation
     assert "Stage-PowerMeterTrueNAS.ps1" in installation
     assert "power-monitor.home.arpa -> 192.168.0.175" in installation
     assert "Direct-IP HTTPS is not supported" in installation
@@ -1074,11 +1105,11 @@ def test_truenas_operator_bundle_is_fail_closed_and_complete() -> None:
 def test_candidate_notes_describe_workflow_output_without_claiming_source_publication() -> None:
     notes = (ROOT / "release/RELEASE_NOTES.md").read_text(encoding="utf-8")
     normalized = " ".join(notes.split())
-    assert "power-monitor-v2-v0.1.0-rc.31.yaml" in normalized
-    assert "Alembic head: `20260829_0020`" in normalized
-    assert "firmware tag: `v0.1.0-rc.31`, build number `34`" in normalized
+    assert "power-monitor-v2-v0.1.0-rc.32.yaml" in normalized
+    assert "Alembic head: `20261130_0023`" in normalized
+    assert "firmware tag: `v0.1.0-rc.32`, build number `35`" in normalized
     assert "pm-telemetry/2.0.0" in normalized
-    assert "c7d2ef230f4e3f183251cd010731a122875cddf24cce829da69dfd8ffb0c3c74" in normalized
+    assert "9d7aaafa453441f8c46141b9a31e3dd46f7399fbd31396ac3ee57aa98bb19f17" in normalized
     assert "original bytes/full OCR text are never persisted" in normalized
     assert "Automated tests do not install firmware on physical sensors" in normalized
     assert "actual marked-unit" in normalized
@@ -1093,9 +1124,9 @@ def test_release_process_requires_merge_then_verified_signed_annotated_tag() -> 
     merge = "Merge the approved pull request through the protected `main` branch"
     update = "git pull --ff-only origin main"
     firmware = "Publish and independently verify the coordinated signed firmware"
-    create = "git tag -s -m 'PowerMeter V2 0.1.0-rc.31'"
-    verify = "git verify-tag v0.1.0-rc.31"
-    push = "git push origin refs/tags/v0.1.0-rc.31"
+    create = "git tag -s -m 'PowerMeter V2 0.1.0-rc.32'"
+    verify = "git verify-tag v0.1.0-rc.32"
+    push = "git push origin refs/tags/v0.1.0-rc.32"
 
     assert normalized.index(merge) < normalized.index(update)
     assert normalized.index(update) < normalized.index(firmware)

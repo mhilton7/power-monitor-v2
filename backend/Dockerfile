@@ -32,10 +32,10 @@ RUN python -m pip install \
       --target=/sandbox-runtime/usr/local/lib/python3.13/site-packages \
       annotated-types==0.8.0 \
       packaging==26.3 \
-      pillow==12.3.0 \
+      pillow==13.0.0 \
       pydantic==2.11.7 \
       pydantic-core==2.33.2 \
-      pypdf==6.16.1 \
+      pypdf==6.21.4 \
       pypdfium2==5.13.0 \
       pytesseract==0.3.13 \
       typing-extensions==4.16.0 \
@@ -59,7 +59,7 @@ RUN install -d \
 
 FROM python:3.13.14-alpine3.23@sha256:9fdbf2e3e82628351513560b121e2ee6ce31cac212be9e070c5a5e2769fb5e76
 
-ARG VERSION=0.1.0-rc.31
+ARG VERSION=0.1.0-rc.32
 ARG REVISION=unknown
 ARG BUILD_TIME=unknown
 LABEL org.opencontainers.image.title="PowerMeter V2 API and worker" \
@@ -80,11 +80,14 @@ ENV PYTHONUNBUFFERED=1 \
 RUN /sbin/apk add --no-cache \
        acl=2.3.2-r1 \
        libuuid=2.41.6-r1 \
-       openssl=3.5.8-r0 \
+       musl=1.2.5-r24 \
+       musl-utils=1.2.5-r24 \
+       openssl=3.5.9-r1 \
        sqlite-libs=3.53.4-r0 \
        tesseract-ocr=5.5.1-r0 \
        tesseract-ocr-data-eng=5.5.1-r0 \
        font-dejavu=2.37-r6 \
+       zlib=1.4-r0 \
     && install -d -o 10001 -g 10001 /app /data /data/logs /data/firmware \
        /data/rate-source-artifacts
 

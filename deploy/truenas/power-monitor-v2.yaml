@@ -3,8 +3,15 @@
 # workflow replaces them. Never hand-edit a digest; use render_truenas_release.py.
 name: power-meter-v2
 
+x-runtime-logging: &runtime-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   initialize:
+    logging: *runtime-logging
     image: ghcr.io/mhilton7/power-monitor-v2-api:0.0.0-unpublished@sha256:UNPUBLISHED_API_DIGEST
     user: "0:0"
     command: ["python", "/opt/powermeter/host-initializer/initialize_host.py"]
@@ -137,6 +144,7 @@ services:
     stop_grace_period: 30s
 
   postgres:
+    logging: *runtime-logging
     image: postgres:17.10-alpine3.23@sha256:8189a1f6e40904781fc9e2612687877791d21679866db58b1de996b31fc312e4
     user: "70:70"
     environment:
@@ -211,6 +219,7 @@ services:
     stop_grace_period: 60s
 
   migrate:
+    logging: *runtime-logging
     image: ghcr.io/mhilton7/power-monitor-v2-api:0.0.0-unpublished@sha256:UNPUBLISHED_API_DIGEST
     user: "10001:10001"
     command: ["python", "-m", "backend.app.migrate"]
@@ -225,7 +234,12 @@ services:
         PM_LOG_LEVEL: ${PM_LOG_LEVEL:-INFO}
         PM_LOG_DIR: /data/logs/application
         PM_LOG_RETENTION_DAYS: ${PM_LOG_RETENTION_DAYS:-90}
+        PM_LOG_FILE_MAX_BYTES: ${PM_LOG_FILE_MAX_BYTES:-10485760}
+        PM_LOG_ARCHIVE_COUNT: ${PM_LOG_ARCHIVE_COUNT:-14}
         PM_BACKUP_STATUS_DIR: /data/backups/status
+        PM_STORAGE_BACKUP_DIR: /data/backups
+        PM_STORAGE_WARNING_FREE_BYTES: ${PM_STORAGE_WARNING_FREE_BYTES:-2147483648}
+        PM_STORAGE_CRITICAL_FREE_BYTES: ${PM_STORAGE_CRITICAL_FREE_BYTES:-536870912}
         PM_RELEASE_VERSION: "UNPUBLISHED_RELEASE_VERSION"
         PM_RELEASE_REVISION: "UNPUBLISHED_RELEASE_REVISION"
         PM_API_IMAGE_DIGEST: "sha256:UNPUBLISHED_RUNTIME_API_DIGEST"
@@ -263,6 +277,7 @@ services:
     stop_grace_period: 30s
 
   api:
+    logging: *runtime-logging
     image: ghcr.io/mhilton7/power-monitor-v2-api:0.0.0-unpublished@sha256:UNPUBLISHED_API_DIGEST
     user: "10001:10001"
     environment:
@@ -346,6 +361,7 @@ services:
     stop_grace_period: 45s
 
   worker:
+    logging: *runtime-logging
     image: ghcr.io/mhilton7/power-monitor-v2-api:0.0.0-unpublished@sha256:UNPUBLISHED_API_DIGEST
     user: "10001:10001"
     command: ["python", "-m", "worker.app.main"]
@@ -413,6 +429,7 @@ services:
     stop_grace_period: 60s
 
   frontend:
+    logging: *runtime-logging
     image: ghcr.io/mhilton7/power-monitor-v2-frontend:0.0.0-unpublished@sha256:UNPUBLISHED_FRONTEND_DIGEST
     user: "101:101"
     depends_on:
@@ -439,6 +456,7 @@ services:
     stop_grace_period: 20s
 
   gateway:
+    logging: *runtime-logging
     image: ghcr.io/mhilton7/power-monitor-v2-gateway:0.0.0-unpublished@sha256:UNPUBLISHED_GATEWAY_DIGEST
     user: "1000:1000"
     environment:
@@ -516,6 +534,7 @@ services:
     stop_grace_period: 30s
 
   backup:
+    logging: *runtime-logging
     image: ghcr.io/mhilton7/power-monitor-v2-backup:0.0.0-unpublished@sha256:UNPUBLISHED_BACKUP_DIGEST
     user: "568:568"
     environment:
@@ -531,6 +550,12 @@ services:
       PM_BACKUP_INTERVAL_SECONDS: ${PM_BACKUP_INTERVAL_SECONDS:-86400}
       PM_RESTORE_TEST_INTERVAL_SECONDS: ${PM_RESTORE_TEST_INTERVAL_SECONDS:-604800}
       PM_BACKUP_RETENTION_DAYS: ${PM_BACKUP_RETENTION_DAYS:-35}
+      PM_BACKUP_MIN_FREE_BYTES: ${PM_BACKUP_MIN_FREE_BYTES:-67108864}
+      PM_BACKUP_ARCHIVE_BUDGET_BYTES: ${PM_BACKUP_ARCHIVE_BUDGET_BYTES:-0}
+      PM_BACKUP_STAGING_CLEANUP_MODE: ${PM_BACKUP_STAGING_CLEANUP_MODE:-dry-run}
+      PM_BACKUP_STAGING_MIN_AGE_SECONDS: ${PM_BACKUP_STAGING_MIN_AGE_SECONDS:-86400}
+      PM_RESTORE_TEST_CLEANUP_MODE: ${PM_RESTORE_TEST_CLEANUP_MODE:-dry-run}
+      PM_RESTORE_TEST_DATABASE_BUDGET_BYTES: ${PM_RESTORE_TEST_DATABASE_BUDGET_BYTES:-0}
       TZ: UTC
     secrets:
       - source: postgres_backup_password

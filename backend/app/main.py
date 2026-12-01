@@ -40,6 +40,8 @@ configure_logging(
     level_name=settings.log_level,
     log_dir=settings.log_dir,
     retention_days=settings.log_retention_days,
+    max_bytes=settings.log_file_max_bytes,
+    archive_count=settings.log_archive_count,
     service_name="api",
 )
 logger = structlog.get_logger()

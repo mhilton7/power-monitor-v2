@@ -726,7 +726,7 @@ function Invoke-PythonTestAudit {
 }
 
 function Get-PinnedGatewayGoImage {
-    return "golang:1.26.6-alpine3.23@sha256:5978cc992ad5ef96a7469713c8af849c1433824761ce3be2c56381403cd8d9a3"
+    return "golang:1.26.11-alpine3.23@sha256:23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc2db80e1050b5219ca2a"
 }
 
 function Invoke-LocalDockerApprovalGate {

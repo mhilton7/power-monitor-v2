@@ -1,13 +1,28 @@
-# PowerMeter V2 v0.1.0-rc.31
+# PowerMeter V2 v0.1.0-rc.32
 
-RC31 repairs the existing application's current usage-aware pricing and
-live chart request scheduling. It preserves the public RC30 features,
-sensor runtime behavior, protocol identifiers, and migration head.
-Coordinated firmware RC31 advances only the release identity and compatibility
-metadata to build 34; it is rebuilt and attested, not an identical binary.
-Marked-unit hardware certification remains pending.
+RC32 stops hourly rollup writes for unchanged inputs, makes derived History
+retention bounded and cost-aware, and separates live billing clock updates
+from immutable billing evidence. It bounds service logs and adds backup
+restart and capacity safeguards. Storage measurements, dry-run cleanup, and
+recovery instructions are included in `STORAGE_REPAIR.md`.
 
-## RC31 live pricing and chart scheduling
+The frontend build pins Vite 8.2.4 and Zod 4.6.6. The lock updates
+brace-expansion, source-map-js, and undici to address the reported high
+severity findings. The npm high-severity release gate remains in effect.
+The API and isolated PDF parser pin pypdf 6.21.4 and Pillow 13.0.0.
+The frontend runs the patched Alpine Nginx package and drops inherited
+modules unused by its static-file configuration.
+
+The server migration adds rollup tracking, a live billing projection, and a
+rollup provenance index. Existing authenticated sensor and billing evidence
+is preserved. The upgrade does not automatically purge accumulated orphan
+runs or prior worker success logs.
+
+Coordinated firmware RC32 advances the release identity and compatibility
+metadata to build 35 and retains RC31 runtime behavior. Its versioned image
+is rebuilt and attested. Marked-unit hardware certification remains pending.
+
+## Public RC31 live pricing and chart scheduling retained
 
 - One server-backed Home pricing result resolves the canonical Main service,
   effective assignment, account cycle usage, tariff timezone, marginal tier
@@ -266,25 +281,26 @@ or generated YAML. Its tag, run, images, and logs are not relabeled as RC23.
 
 ## Release binding
 
-- Server and frontend version: `0.1.0-rc.31`.
-- Compatible firmware tag: `v0.1.0-rc.31`, build number `34`.
+- Server and frontend version: `0.1.0-rc.32`.
+- Compatible firmware tag: `v0.1.0-rc.32`, build number `35`.
 - Control protocol: `pm-protocol/1.0.0`.
 - Stateless telemetry protocol: `pm-telemetry/2.0.0`.
-- Alembic head: `20260829_0020`.
+- Alembic head: `20261130_0023`.
 - Generated contract-document SHA-256:
-  `c7d2ef230f4e3f183251cd010731a122875cddf24cce829da69dfd8ffb0c3c74`.
+  `9d7aaafa453441f8c46141b9a31e3dd46f7399fbd31396ac3ee57aa98bb19f17`.
 
 The tagged server workflow must publish four multi-architecture GHCR indexes,
 their registry digests/SBOMs/attestations/scans, the digest-pinned
-`power-monitor-v2-v0.1.0-rc.31.yaml`, release manifest, migration/security/test
+`power-monitor-v2-v0.1.0-rc.32.yaml`, release manifest, migration/security/test
 evidence, and checksums. The firmware prerelease must be published and
 independently verified first, then the server compatibility variable must be
-set to the exact RC31 firmware tag.
+set to the exact RC32 firmware tag.
 
 ## Deployment boundary
 
-Deploy the server RC31 YAML before applying the firmware RC31 update. Existing
-RC21 through RC30 sensors remain protocol-compatible throughout. Automated
+Upgrade the server with the complete RC32 YAML. Existing compatible sensors
+can keep their installed firmware. Upgrade the server before installing the
+optional RC32 firmware. Automated
 tests do not install firmware on physical sensors. No card was formatted and no
 NVS namespace was erased while preparing this release.
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -20,11 +21,9 @@ from backend.app.models import (
     AlertConditionState,
     AlertEvent,
     AlertMaintenanceWindow,
-    ApplicationLog,
     BillingCycleAdjustment,
     BillingEstimate,
     BillingEstimateSelection,
-    CalculationRun,
     Circuit,
     CostRun,
     Device,
@@ -48,7 +47,6 @@ from backend.app.models import (
     RateSourceRevision,
     RateSyncRun,
     RawReading,
-    Rollup,
     StatelessTelemetrySample,
     TelemetryEnergyEvent,
     UtilityAccount,
@@ -86,10 +84,13 @@ from backend.app.services.stateless_telemetry import (
     apply_stateless_history_retention,
     finalize_stateless_history,
 )
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-WORKER_LOCK_ID = 0x504D5632
+from worker.app.lease import acquire_worker_lease as acquire_worker_lease
+from worker.app.rollups import update_rollups as update_rollups
+
 PENDING_COST_CURSOR_FILENAME = "worker-cost-scan-cursor.json"
 PENDING_COST_CURSOR_SCHEMA = "pm-worker-cost-scan-cursor/1.0.0"
 PENDING_COST_CURSOR_MAX_BYTES = 1024
@@ -215,16 +216,6 @@ class AlertObservation:
     debounce_seconds: int
     minimum_observations: int = 1
     observation_key: str | None = None
-
-
-async def acquire_worker_lease(session: AsyncSession) -> bool:
-    if session.bind is not None and session.bind.dialect.name == "postgresql":
-        # A transaction-scoped lease is released by PostgreSQL on both commit and
-        # rollback.  A session-scoped advisory lock needs an explicit unlock,
-        # which cannot run while the transaction is aborted and can therefore
-        # mask the job's original database exception.
-        return bool(await session.scalar(select(func.pg_try_advisory_xact_lock(WORKER_LOCK_ID))))
-    return True
 
 
 async def cleanup_nonces(session: AsyncSession) -> int:
@@ -848,9 +839,9 @@ async def calculate_billing_estimates(
     now: datetime | None = None,
     metrics: dict[str, int] | None = None,
 ) -> int:
-    """Select immutable cycle-to-date estimates from authenticated sensor costs."""
+    """Select immutable cycle-to-date evidence and refresh its live clock projection."""
 
-    instant = now or datetime.now(UTC)
+    instant = aware_utc(now) if now is not None else datetime.now(UTC)
     scope_end = instant.replace(second=0, microsecond=0)
     accounts = (await session.scalars(select(UtilityAccount))).all()
     created = 0
@@ -1068,7 +1059,11 @@ async def calculate_billing_estimates(
                         NormalizedInterval.start_utc >= cycle_start,
                         NormalizedInterval.end_utc <= scope_end,
                     )
-                    .order_by(NormalizedInterval.start_utc, NormalizedInterval.device_id)
+                    .order_by(
+                        NormalizedInterval.start_utc,
+                        NormalizedInterval.device_id,
+                        NormalizedInterval.id,
+                    )
                 )
             ).all()
             if any(cost.rate_plan_version_id != version.id for _interval, cost in cost_rows):
@@ -1122,61 +1117,111 @@ async def calculate_billing_estimates(
                 )
                 unpriceable += 1
                 continue
-            input_document = {
-                "schema": "pm-billing-estimate-input/1.0.0",
+            evidence_document = {
+                "schema": "pm-billing-estimate-evidence/1.0.0",
                 "account_id": account.id,
+                "rate_assignment_id": assignment.id,
                 "rate_version_id": version.id,
+                "algorithm_version": version.algorithm_version,
+                "timezone": account.timezone,
                 "scope_kind": scope_kind,
                 "scope_id": scope_id,
                 "member_device_ids": list(member_ids),
                 "scope_start_utc": cycle_start.isoformat(),
-                "scope_end_utc": scope_end.isoformat(),
-                "interval_cost_ids": [cost.id for _interval, cost in cost_rows],
                 "fixed_charge_microdollars": fixed,
+                "intervals": [
+                    (
+                        cost.id,
+                        interval.id,
+                        interval.raw_reading_id,
+                        interval.device_id,
+                        aware_utc(interval.start_utc).isoformat(),
+                        aware_utc(interval.end_utc).isoformat(),
+                        interval.algorithm_version,
+                        interval.source_kind,
+                        interval.energy_selection,
+                        interval.energy_mwh,
+                        format(interval.completeness, ".6f"),
+                        interval.received_sample_count,
+                        interval.expected_sample_count,
+                        interval.gap_status,
+                    )
+                    for interval, cost in cost_rows
+                ],
             }
-            input_sha256 = hashlib.sha256(
-                json.dumps(input_document, sort_keys=True, separators=(",", ":")).encode()
+            evidence_sha256 = hashlib.sha256(
+                json.dumps(evidence_document, sort_keys=True, separators=(",", ":")).encode()
             ).hexdigest()
-            estimate = await session.scalar(
-                select(BillingEstimate).where(BillingEstimate.input_sha256 == input_sha256)
-            )
-            if estimate is None:
-                run = CostRun(
-                    rate_plan_version_id=version.id,
-                    algorithm_version=version.algorithm_version,
-                    interval_start_utc=cycle_start,
-                    interval_end_utc=scope_end,
-                    cost_scope=scope_kind,
-                    state="succeeded",
+            selected = (
+                await session.execute(
+                    select(BillingEstimateSelection, BillingEstimate)
+                    .join(
+                        BillingEstimate,
+                        BillingEstimate.id == BillingEstimateSelection.billing_estimate_id,
+                    )
+                    .where(
+                        BillingEstimateSelection.utility_account_id == account.id,
+                        BillingEstimateSelection.estimate_kind == "billing_cycle_to_date",
+                        BillingEstimateSelection.scope_kind == scope_kind,
+                        BillingEstimateSelection.scope_id == scope_id,
+                    )
                 )
-                session.add(run)
-                await session.flush()
-                estimate = BillingEstimate(
-                    utility_account_id=account.id,
-                    cost_run_id=run.id,
-                    rate_plan_version_id=version.id,
-                    estimate_kind="billing_cycle_to_date",
-                    scope_kind=scope_kind,
-                    scope_id=scope_id,
-                    member_device_ids=list(member_ids),
-                    scope_start_utc=cycle_start,
-                    scope_end_utc=scope_end,
-                    sensor_energy_mwh=energy_mwh,
-                    energy_cost_microdollars=energy_cost,
-                    fixed_charge_microdollars=fixed,
-                    credit_microdollars=credits,
-                    total_microdollars=energy_cost - credits + fixed,
-                    completeness=completeness,
-                    missing_intervals=missing,
-                    input_sha256=input_sha256,
+            ).one_or_none()
+            selection, estimate = selected if selected is not None else (None, None)
+            if (
+                estimate is None
+                or selection is None
+                or selection.live_billing_estimate_id != estimate.id
+                or selection.live_evidence_sha256 != evidence_sha256
+                or scope_end < aware_utc(estimate.scope_end_utc)
+            ):
+                # A new evidence snapshot still identifies its exact as-of window.
+                # Advancing that window alone refreshes only the selected live view.
+                input_document = {
+                    "schema": "pm-billing-estimate-input/2.0.0",
+                    "evidence_sha256": evidence_sha256,
+                    "scope_end_utc": scope_end.isoformat(),
+                    "expected_intervals": expected,
+                }
+                input_sha256 = hashlib.sha256(
+                    json.dumps(input_document, sort_keys=True, separators=(",", ":")).encode()
+                ).hexdigest()
+                estimate = await session.scalar(
+                    select(BillingEstimate).where(BillingEstimate.input_sha256 == input_sha256)
                 )
-                session.add(estimate)
-                await session.flush()
-                created += 1
-            selection = await session.get(
-                BillingEstimateSelection,
-                (account.id, "billing_cycle_to_date", scope_kind, scope_id),
-            )
+                if estimate is None:
+                    run = CostRun(
+                        rate_plan_version_id=version.id,
+                        algorithm_version=version.algorithm_version,
+                        interval_start_utc=cycle_start,
+                        interval_end_utc=scope_end,
+                        cost_scope=scope_kind,
+                        state="succeeded",
+                    )
+                    session.add(run)
+                    await session.flush()
+                    estimate = BillingEstimate(
+                        utility_account_id=account.id,
+                        cost_run_id=run.id,
+                        rate_plan_version_id=version.id,
+                        estimate_kind="billing_cycle_to_date",
+                        scope_kind=scope_kind,
+                        scope_id=scope_id,
+                        member_device_ids=list(member_ids),
+                        scope_start_utc=cycle_start,
+                        scope_end_utc=scope_end,
+                        sensor_energy_mwh=energy_mwh,
+                        energy_cost_microdollars=energy_cost,
+                        fixed_charge_microdollars=fixed,
+                        credit_microdollars=credits,
+                        total_microdollars=energy_cost - credits + fixed,
+                        completeness=completeness,
+                        missing_intervals=missing,
+                        input_sha256=input_sha256,
+                    )
+                    session.add(estimate)
+                    await session.flush()
+                    created += 1
             if selection is None:
                 session.add(
                     BillingEstimateSelection(
@@ -1185,79 +1230,32 @@ async def calculate_billing_estimates(
                         scope_kind=scope_kind,
                         scope_id=scope_id,
                         billing_estimate_id=estimate.id,
+                        live_billing_estimate_id=estimate.id,
+                        live_evidence_sha256=evidence_sha256,
+                        live_scope_end_utc=scope_end,
+                        live_completeness=completeness,
+                        live_missing_intervals=missing,
                     )
                 )
-            else:
-                selection.billing_estimate_id = estimate.id
-                selection.selected_at = scope_end
+            elif (
+                selection.billing_estimate_id != estimate.id
+                or selection.live_billing_estimate_id != estimate.id
+                or selection.live_evidence_sha256 != evidence_sha256
+                or selection.live_scope_end_utc is None
+                or aware_utc(selection.live_scope_end_utc) != scope_end
+            ):
+                if selection.billing_estimate_id != estimate.id:
+                    selection.billing_estimate_id = estimate.id
+                    selection.selected_at = scope_end
+                selection.live_billing_estimate_id = estimate.id
+                selection.live_evidence_sha256 = evidence_sha256
+                selection.live_scope_end_utc = scope_end
+                selection.live_completeness = completeness
+                selection.live_missing_intervals = missing
+    await session.flush()
     if metrics is not None:
         metrics["unpriceable"] = unpriceable
     return created
-
-
-async def update_rollups(session: AsyncSession) -> int:
-    # Recomputable hourly rollups. Immutable raw/normalized evidence remains untouched.
-    since = datetime.now(UTC) - timedelta(days=40)
-    rows = (
-        await session.scalars(
-            select(NormalizedInterval)
-            .outerjoin(RawReading, RawReading.id == NormalizedInterval.raw_reading_id)
-            .join(Device, Device.id == NormalizedInterval.device_id)
-            .where(
-                NormalizedInterval.start_utc >= since,
-                or_(
-                    NormalizedInterval.source_kind == "stateless_v2",
-                    RawReading.reset_generation == Device.reset_generation,
-                ),
-                NormalizedInterval.finalized.is_(True),
-                NormalizedInterval.energy_mwh.is_not(None),
-            )
-        )
-    ).all()
-    grouped: dict[tuple[str, datetime], list[NormalizedInterval]] = {}
-    for row in rows:
-        bucket = row.start_utc.replace(minute=0, second=0, microsecond=0)
-        grouped.setdefault((row.device_id, bucket), []).append(row)
-    updated = 0
-    for (device_id, start), values in grouped.items():
-        run = CalculationRun(
-            algorithm_version="rollup-v1",
-            input_first_sequence=None,
-            input_last_sequence=None,
-            state="succeeded",
-            completed_at=datetime.now(UTC),
-        )
-        session.add(run)
-        await session.flush()
-        existing = await session.scalar(
-            select(Rollup).where(
-                Rollup.device_id == device_id,
-                Rollup.bucket == "hour",
-                Rollup.start_utc == start,
-            )
-        )
-        energy = sum(int(value.energy_mwh or 0) for value in values)
-        completeness = sum((value.completeness for value in values), Decimal("0")) / Decimal(60)
-        if existing is None:
-            session.add(
-                Rollup(
-                    device_id=device_id,
-                    bucket="hour",
-                    start_utc=start,
-                    end_utc=start + timedelta(hours=1),
-                    energy_mwh=energy,
-                    completeness=min(Decimal("1"), completeness),
-                    interval_count=len(values),
-                    calculation_run_id=run.id,
-                )
-            )
-        else:
-            existing.energy_mwh = energy
-            existing.completeness = min(Decimal("1"), completeness)
-            existing.interval_count = len(values)
-            existing.calculation_run_id = run.id
-        updated += 1
-    return updated
 
 
 async def _active_maintenance_window(
@@ -1872,6 +1870,8 @@ async def run_jobs(
     *,
     backup_status_dir: Path = Path("/data/backup-status"),
     settings: Settings | None = None,
+    run_history_retention: bool = True,
+    allow_rollup_rebuild: bool = True,
 ) -> dict[str, int]:
     if not await acquire_worker_lease(session):
         return {"lease_busy": 1}
@@ -1906,7 +1906,6 @@ async def run_jobs(
         "costs_unpriceable": cost_metrics.get("unpriceable", 0),
         "billing_estimates": billing_estimates,
         "billing_estimates_unpriceable": billing_metrics.get("unpriceable", 0),
-        "rollups": await update_rollups(session),
         "alerts": await evaluate_sensor_alerts(session),
         "operational_alerts": await evaluate_operational_alerts(
             session, status_dir=backup_status_dir
@@ -1928,20 +1927,31 @@ async def run_jobs(
         "prepare_tokens_expired": await expire_prepare_tokens(session),
         "nonces_removed": await cleanup_nonces(session),
     }
-    result["stateless_history_retained_cleanup"] = await apply_stateless_history_retention(session)
-    home_ids = (await session.scalars(select(Home.id))).all()
-    for home_id in home_ids:
-        session.add(
-            ApplicationLog(
-                event_code="WORKER_CYCLE_COMPLETED",
-                level="info",
-                home_id=home_id,
-                details={
-                    "operation": "worker_cycle",
-                    "state": "succeeded",
-                    "count": sum(result.values()),
-                },
-            )
-        )
     await session.commit()
+    try:
+        async with session.begin():
+            if await acquire_worker_lease(session):
+                if session.get_bind().dialect.name == "postgresql":
+                    await session.execute(text("SET LOCAL lock_timeout = '500ms'"))
+                result["rollups"] = await update_rollups(
+                    session, allow_rebuild=allow_rollup_rebuild
+                )
+    except SQLAlchemyError:
+        result.pop("rollups", None)
+        result["rollup_refresh_failed"] = 1
+    if run_history_retention:
+        try:
+            # Optional maintenance has its own short transaction and must reacquire
+            # the same lease after committing costs and rollups.
+            async with asyncio.timeout(6), session.begin():
+                if await acquire_worker_lease(session):
+                    if session.get_bind().dialect.name == "postgresql":
+                        await session.execute(text("SET LOCAL statement_timeout = '3s'"))
+                        await session.execute(text("SET LOCAL lock_timeout = '500ms'"))
+                    result[
+                        "stateless_history_retained_cleanup"
+                    ] = await apply_stateless_history_retention(session)
+        except (SQLAlchemyError, TimeoutError):
+            result.pop("stateless_history_retained_cleanup", None)
+            result["stateless_history_retention_failed"] = 1
     return result

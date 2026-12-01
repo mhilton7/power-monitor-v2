@@ -10,6 +10,7 @@ from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_valida
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .constants import DEFAULT_TIMEZONE, VERSION
+from .logging_config import DEFAULT_LOG_ARCHIVE_COUNT, DEFAULT_LOG_FILE_MAX_BYTES
 
 RATE_SOURCE_OPERATION_TIMEOUT_MAX_SECONDS = 25.0
 DEFAULT_SCE_RATE_SOURCE_URL = (
@@ -45,7 +46,12 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_dir: Path | None = None
     log_retention_days: int = Field(default=90, ge=1, le=3650)
+    log_file_max_bytes: int = Field(default=DEFAULT_LOG_FILE_MAX_BYTES, ge=65536, le=1073741824)
+    log_archive_count: int = Field(default=DEFAULT_LOG_ARCHIVE_COUNT, ge=1, le=365)
     backup_status_dir: Path = Path("/data/backup-status")
+    storage_backup_dir: Path | None = None
+    storage_warning_free_bytes: int = Field(default=2_147_483_648, ge=1)
+    storage_critical_free_bytes: int = Field(default=536_870_912, ge=1)
     release_version: str = VERSION
     release_revision: str = "unknown"
     build_revision: str = "unknown"
@@ -56,7 +62,7 @@ class Settings(BaseSettings):
     frontend_build_time: str = "unknown"
     frontend_image_digest: str = "unknown"
     frontend_static_asset_id: str = "unknown"
-    expected_database_revision: str = "20260829_0020"
+    expected_database_revision: str = "20261130_0023"
     bill_import_timeout_seconds: int = Field(default=30, ge=5, le=60)
     rate_artifact_dir: Path = Path("/data/rate-source-artifacts")
     firmware_dir: Path = Path("/data/firmware")
@@ -117,6 +123,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> Settings:
+        if self.storage_critical_free_bytes >= self.storage_warning_free_bytes:
+            raise ValueError("PM_STORAGE_WARNING_FREE_BYTES must exceed the critical threshold")
         if self.session_idle_minutes > self.session_absolute_hours * 60:
             raise ValueError("PM_SESSION_IDLE_MINUTES cannot exceed PM_SESSION_ABSOLUTE_HOURS")
         if self.login_source_max_failures < self.login_principal_max_failures:

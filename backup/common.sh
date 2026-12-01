@@ -51,11 +51,13 @@ status_write() {
   local name="$1"
   local payload="$2"
   local temporary
-  mkdir -p "$STATUS_DIR"
-  temporary="$(mktemp "${STATUS_DIR}/.${name}.XXXXXX")"
-  printf '%s\n' "$payload" > "$temporary"
-  chmod 0640 "$temporary"
-  mv -f "$temporary" "${STATUS_DIR}/${name}.json"
+  mkdir -p "$STATUS_DIR" || return "$?"
+  temporary="$(mktemp "${STATUS_DIR}/.${name}.XXXXXX")" || return "$?"
+  if ! printf '%s\n' "$payload" > "$temporary" || ! chmod 0640 "$temporary" ||
+     ! mv -f -- "$temporary" "${STATUS_DIR}/${name}.json"; then
+    rm -f -- "$temporary"
+    return 1
+  fi
 }
 
 sha256_file() {

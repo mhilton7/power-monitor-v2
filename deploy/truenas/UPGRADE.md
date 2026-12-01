@@ -1,8 +1,14 @@
 # Upgrade PowerMeter V2 on TrueNAS
 
-> This UI-only flow is prepared for the complete signed v0.1.0-rc.31 release
-> asset set. Public rc.30 and earlier releases retain their attached
+> This UI-only flow is prepared for the complete signed v0.1.0-rc.32 release
+> asset set. Public rc.31 and earlier releases retain their attached
 > procedures. Never mix release asset sets.
+
+For a release at migration `20261130_0023`, use the accompanying
+`STORAGE_REPAIR.md` for storage measurements, recovery headroom and dry runs.
+Revisions 0021 through 0023 add rollup tracking, the live billing projection,
+and a rollup provenance index. They do not purge accumulated database rows at
+upgrade time.
 
 Upgrade by replacing the complete verified YAML in the TrueNAS app editor.
 Never edit one image tag/digest, accept a generic image-update suggestion, use
@@ -23,8 +29,8 @@ Never edit one image tag/digest, accept a generic image-update suggestion, use
    `Apps/PowerMeterV2` named with the old version and UTC time. A snapshot
    supplements rather than replaces the verified logical backup.
 
-The coordinated rc.31 release retains the migration chain at Alembic head
-`20260829_0020`. Revision 0020 adds per-user alert-notification dismissal view
+The coordinated rc.32 release uses Alembic head `20261130_0023`. Public rc.31
+used `20260829_0020`. Revision 0020 adds per-user alert-notification dismissal view
 state without deleting shared alert evidence. Revision 0019 adds Settings-owned utility and billing-estimate
 configuration without changing accepted telemetry, immutable History, or rate
 provenance. Revision 0018 adds official-rate catalog evidence and explicit
