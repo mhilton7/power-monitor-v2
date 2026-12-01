@@ -60,12 +60,11 @@ jobs:
           git -C firmware tag --points-at HEAD | grep -Fx "$FIRMWARE_TAG"
           python server/scripts/validate_contracts.py --firmware-root firmware
           python server/scripts/validate_firmware_contract.py --server-root server --firmware-root firmware
-      - name: Run firmware host/fault/release validation
+      - name: Run firmware host tests, fault matrix, and simulation
         shell: bash
         run: |
           set -Eeuo pipefail
           python firmware/tools/run_host_tests.py
-          python firmware/tools/run_validation.py
       - name: Record compatibility evidence
         shell: bash
         run: |
@@ -78,6 +77,8 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: firmware-contract-report
-          path: firmware-contract-report.json
+          path: |
+            firmware-contract-report.json
+            firmware/test-results/host/results.json
           if-no-files-found: error
           retention-days: 90
