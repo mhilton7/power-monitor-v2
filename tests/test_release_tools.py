@@ -83,7 +83,7 @@ def _candidate_release_bundle(directory: Path) -> tuple[Path, dict[str, object]]
         "version": VERSION,
         "revision": COMMIT,
         "release_status": "candidate_physical_certification_pending",
-        "database": {"expected_migration": "20260829_0020"},
+        "database": {"expected_migration": "20261130_0023"},
         "frontend": {
             "version": VERSION,
             "revision": COMMIT,
@@ -524,6 +524,12 @@ def test_local_compose_backup_uses_the_backup_script_contract() -> None:
         "PM_RESTORE_DATABASE_PASSWORD_FILE": "/run/secrets/postgres_restore_password",
         "PM_BACKUP_ENCRYPTION_KEY_FILE": "/run/secrets/backup_key",
         "PM_BACKUP_DIR": "/backups",
+        "PM_BACKUP_MIN_FREE_BYTES": "${PM_BACKUP_MIN_FREE_BYTES:-67108864}",
+        "PM_BACKUP_ARCHIVE_BUDGET_BYTES": "${PM_BACKUP_ARCHIVE_BUDGET_BYTES:-0}",
+        "PM_BACKUP_STAGING_CLEANUP_MODE": "${PM_BACKUP_STAGING_CLEANUP_MODE:-dry-run}",
+        "PM_BACKUP_STAGING_MIN_AGE_SECONDS": "${PM_BACKUP_STAGING_MIN_AGE_SECONDS:-86400}",
+        "PM_RESTORE_TEST_CLEANUP_MODE": "${PM_RESTORE_TEST_CLEANUP_MODE:-dry-run}",
+        "PM_RESTORE_TEST_DATABASE_BUDGET_BYTES": "${PM_RESTORE_TEST_DATABASE_BUDGET_BYTES:-0}",
     }
     assert set(backup["secrets"]) == {
         "postgres_backup_password",
@@ -697,7 +703,7 @@ def test_release_template_requires_exact_sentinels_and_real_digests() -> None:
     assert "UNPUBLISHED" not in output
     assert f'PM_RELEASE_VERSION: "{VERSION}"' in output
     assert f'PM_RELEASE_REVISION: "{"0" * 40}"' in output
-    assert 'PM_EXPECTED_DATABASE_REVISION: "20260829_0020"' in output
+    assert 'PM_EXPECTED_DATABASE_REVISION: "20261130_0023"' in output
     validate_compose(load_yaml(output), published=True)
     with pytest.raises(ReleaseError):
         render(

@@ -18,7 +18,7 @@ bridge for strictly allowlisted official SCE synchronization. Frontend is
 reachable only from Caddy. No service mounts the Docker socket, uses privileged
 mode, or receives extra Linux capabilities.
 
-The v0.1.0-rc.31 release contract retains the one-shot `initialize` service, making
+The v0.1.0-rc.32 release contract retains the one-shot `initialize` service, making
 eight services total. It reuses the exact API
 image digest, has no network, and receives only the three file-metadata
 capabilities needed to validate and repair the UI-created host paths. Every
@@ -27,7 +27,7 @@ secrets directory.
 
 The release workflow publishes four multi-architecture application images:
 API (also used by `migrate` and `worker` with explicit commands), frontend,
-gateway, and backup. The gateway image rebuilds the exact Caddy 2.11.4 source
+gateway, and backup. The gateway image rebuilds the exact Caddy 2.11.9 source
 with an exact Go builder, locked security-fixed module floors, and only standard
 modules, installs exact security-fixed runtime packages over the pinned base,
 and removes its unneeded privileged-port file capability so the binary remains

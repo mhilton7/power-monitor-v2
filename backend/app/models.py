@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
+    DDL,
     JSON,
     BigInteger,
     Boolean,
@@ -30,6 +31,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from .rollup_queue_schema import sqlite_rollup_triggers
 
 
 def utcnow() -> datetime:
@@ -850,7 +853,9 @@ class Rollup(Base):
     energy_mwh: Mapped[int] = mapped_column(BigInteger, nullable=False)
     completeness: Mapped[Decimal] = mapped_column(Numeric(7, 6), nullable=False)
     interval_count: Mapped[int] = mapped_column(Integer, nullable=False)
-    calculation_run_id: Mapped[str] = mapped_column(ForeignKey("calculation_runs.id"))
+    calculation_run_id: Mapped[str] = mapped_column(ForeignKey("calculation_runs.id"), index=True)
+    input_sha256: Mapped[str | None] = mapped_column(String(64))
+    invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (UniqueConstraint("device_id", "bucket", "start_utc"),)
 
 
@@ -863,6 +868,38 @@ class CalculationRun(Base):
     state: Mapped[str] = mapped_column(String(24), nullable=False)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HourlyRollupDirtyBucket(Base):
+    __tablename__ = "hourly_rollup_dirty_buckets"
+    device_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    start_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    enqueued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    __table_args__ = (
+        Index(
+            "ix_hourly_rollup_dirty_buckets_enqueued_at", "enqueued_at", "device_id", "start_utc"
+        ),
+    )
+
+
+class HourlyRollupRebuild(Base):
+    __tablename__ = "hourly_rollup_rebuilds"
+    device_id: Mapped[str] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True
+    )
+    algorithm_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    reset_generation: Mapped[int] = mapped_column(Integer, nullable=False)
+    next_start_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    end_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+for _rollup_trigger in sqlite_rollup_triggers():
+    event.listen(
+        Base.metadata,
+        "after_create",
+        DDL(_rollup_trigger).execute_if(dialect="sqlite"),  # type: ignore[no-untyped-call]
+    )
 
 
 class UtilityAccount(Base):
@@ -1533,6 +1570,11 @@ class BillingEstimateSelection(Base):
         ForeignKey("billing_estimates.id", ondelete="RESTRICT"), unique=True, nullable=False
     )
     selected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    live_billing_estimate_id: Mapped[str | None] = mapped_column(String(36))
+    live_evidence_sha256: Mapped[str | None] = mapped_column(String(64))
+    live_scope_end_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    live_completeness: Mapped[Decimal | None] = mapped_column(Numeric(7, 6))
+    live_missing_intervals: Mapped[int | None] = mapped_column(Integer)
 
 
 class Alert(Base):

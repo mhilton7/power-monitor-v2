@@ -9,7 +9,7 @@ from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
 import orjson
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..constants import MAX_SENSOR_TIME_SKEW_SECONDS, PROTOCOL_ID, TELEMETRY_PROTOCOL_ID
@@ -21,6 +21,9 @@ from ..models import (
     DeviceTelemetryState,
     Home,
     HomeTelemetrySetting,
+    HourlyRollupDirtyBucket,
+    HourlyRollupRebuild,
+    IntervalCost,
     IntervalCostSelection,
     NormalizedInterval,
     StatelessTelemetrySample,
@@ -520,40 +523,75 @@ async def ingest_stateless_sample(
 
 
 async def apply_stateless_history_retention(
-    session: AsyncSession, *, now: datetime | None = None
+    session: AsyncSession, *, now: datetime | None = None, limit: int = 250
 ) -> int:
-    """Delete expired derived History buckets while preserving immutable raw samples/costs."""
-
+    """Process one bounded batch under the worker lease."""
+    if not 1 <= limit <= 1000:
+        raise ValueError("history retention batch size must be between 1 and 1000")
     instant = aware_utc(now or datetime.now(UTC))
+    postgres = session.get_bind().dialect.name == "postgresql"
+    hour = (
+        func.date_trunc("hour", NormalizedInterval.start_utc, "UTC")
+        if postgres
+        else func.strftime("%Y-%m-%d %H:00:00.000000", NormalizedInterval.start_utc)
+    )
+    protected = (
+        select(IntervalCost.normalized_interval_id)
+        .where(IntervalCost.normalized_interval_id == NormalizedInterval.id)
+        .exists(),
+        select(IntervalCostSelection.normalized_interval_id)
+        .where(IntervalCostSelection.normalized_interval_id == NormalizedInterval.id)
+        .exists(),
+        select(HourlyRollupDirtyBucket.device_id)
+        .where(
+            HourlyRollupDirtyBucket.device_id == NormalizedInterval.device_id,
+            HourlyRollupDirtyBucket.start_utc == hour,
+        )
+        .exists(),
+        select(HourlyRollupRebuild.device_id)
+        .where(
+            HourlyRollupRebuild.device_id == NormalizedInterval.device_id,
+            HourlyRollupRebuild.next_start_utc <= hour,
+            HourlyRollupRebuild.end_utc > hour,
+        )
+        .exists(),
+    )
     settings_rows = (
         await session.scalars(
-            select(HomeTelemetrySetting).where(HomeTelemetrySetting.retention_days.is_not(None))
+            select(HomeTelemetrySetting)
+            .where(HomeTelemetrySetting.retention_days.is_not(None))
+            .order_by(HomeTelemetrySetting.home_id)
         )
     ).all()
     deleted = 0
     for settings in settings_rows:
         assert settings.retention_days is not None
-        cutoff = instant - timedelta(days=settings.retention_days)
-        candidates = (
-            await session.scalars(
-                select(NormalizedInterval.id)
-                .join(Device, Device.id == NormalizedInterval.device_id)
-                .where(
-                    Device.home_id == settings.home_id,
-                    NormalizedInterval.source_kind == "stateless_v2",
-                    NormalizedInterval.finalized.is_(True),
-                    NormalizedInterval.end_utc < cutoff,
-                    ~select(IntervalCostSelection.normalized_interval_id)
-                    .where(IntervalCostSelection.normalized_interval_id == NormalizedInterval.id)
-                    .exists(),
-                )
+        eligible = (
+            NormalizedInterval.source_kind == "stateless_v2",
+            NormalizedInterval.finalized.is_(True),
+            NormalizedInterval.end_utc < instant - timedelta(days=settings.retention_days),
+            NormalizedInterval.last_received_at < instant - timedelta(days=1),
+            *(~dependency for dependency in protected),
+        )
+        candidate_query = (
+            select(NormalizedInterval.id)
+            .join(Device, Device.id == NormalizedInterval.device_id)
+            .where(Device.home_id == settings.home_id, *eligible)
+            .order_by(NormalizedInterval.end_utc, NormalizedInterval.id)
+            .limit(limit - deleted)
+        )
+        if postgres:
+            candidate_query = candidate_query.with_for_update(
+                of=NormalizedInterval, skip_locked=True
             )
-        ).all()
+        candidates = (await session.scalars(candidate_query)).all()
         if candidates:
             result = await session.execute(
-                delete(NormalizedInterval).where(NormalizedInterval.id.in_(tuple(candidates)))
+                delete(NormalizedInterval).where(NormalizedInterval.id.in_(candidates), *eligible)
             )
             deleted += int(result.rowcount or 0)
+        if deleted == limit:
+            break
     return deleted
 
 

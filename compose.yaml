@@ -1,12 +1,22 @@
 name: power-meter-v2-local
 
+x-runtime-logging: &runtime-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 x-common-environment: &common-environment
   PM_ENV: production
   PM_DATABASE_HOST: postgres
   PM_DATABASE_PORT: "5432"
   PM_DATABASE_NAME: powermeter
   PM_LOG_DIR: /data/logs
-  PM_LOG_RETENTION_DAYS: "90"
+  PM_LOG_RETENTION_DAYS: ${PM_LOG_RETENTION_DAYS:-90}
+  PM_LOG_FILE_MAX_BYTES: ${PM_LOG_FILE_MAX_BYTES:-10485760}
+  PM_STORAGE_WARNING_FREE_BYTES: ${PM_STORAGE_WARNING_FREE_BYTES:-2147483648}
+  PM_STORAGE_CRITICAL_FREE_BYTES: ${PM_STORAGE_CRITICAL_FREE_BYTES:-536870912}
+  PM_LOG_ARCHIVE_COUNT: ${PM_LOG_ARCHIVE_COUNT:-14}
   PM_BACKUP_STATUS_DIR: /data/backup-status
   PM_PUBLIC_ORIGIN: https://power-monitor.home.arpa:8443
   PM_TIMEZONE: America/Los_Angeles
@@ -14,6 +24,7 @@ x-common-environment: &common-environment
 
 services:
   postgres:
+    logging: *runtime-logging
     image: postgres:17.10-alpine3.23@sha256:8189a1f6e40904781fc9e2612687877791d21679866db58b1de996b31fc312e4
     environment:
       POSTGRES_DB: powermeter
@@ -39,6 +50,7 @@ services:
     restart: unless-stopped
 
   migrate:
+    logging: *runtime-logging
     image: ${PM_API_IMAGE:-power-meter-v2-api:local}
     build:
       context: .
@@ -56,6 +68,7 @@ services:
     restart: "no"
 
   api:
+    logging: *runtime-logging
     image: ${PM_API_IMAGE:-power-meter-v2-api:local}
     build:
       context: .
@@ -91,6 +104,7 @@ services:
     restart: unless-stopped
 
   worker:
+    logging: *runtime-logging
     image: ${PM_API_IMAGE:-power-meter-v2-api:local}
     command: [python, -m, worker.app.main]
     environment:
@@ -115,6 +129,7 @@ services:
     restart: unless-stopped
 
   frontend:
+    logging: *runtime-logging
     image: ${PM_FRONTEND_IMAGE:-power-meter-v2-frontend:local}
     build:
       context: frontend
@@ -128,6 +143,7 @@ services:
     restart: unless-stopped
 
   gateway:
+    logging: *runtime-logging
     image: ${PM_GATEWAY_IMAGE:-power-meter-v2-gateway:local}
     build:
       context: .
@@ -158,6 +174,7 @@ services:
     restart: unless-stopped
 
   backup:
+    logging: *runtime-logging
     image: ${PM_BACKUP_IMAGE:-power-meter-v2-backup:local}
     build:
       context: .
@@ -172,6 +189,12 @@ services:
       PM_RESTORE_DATABASE_PASSWORD_FILE: /run/secrets/postgres_restore_password
       PM_BACKUP_ENCRYPTION_KEY_FILE: /run/secrets/backup_key
       PM_BACKUP_DIR: /backups
+      PM_BACKUP_MIN_FREE_BYTES: ${PM_BACKUP_MIN_FREE_BYTES:-67108864}
+      PM_BACKUP_ARCHIVE_BUDGET_BYTES: ${PM_BACKUP_ARCHIVE_BUDGET_BYTES:-0}
+      PM_BACKUP_STAGING_CLEANUP_MODE: ${PM_BACKUP_STAGING_CLEANUP_MODE:-dry-run}
+      PM_BACKUP_STAGING_MIN_AGE_SECONDS: ${PM_BACKUP_STAGING_MIN_AGE_SECONDS:-86400}
+      PM_RESTORE_TEST_CLEANUP_MODE: ${PM_RESTORE_TEST_CLEANUP_MODE:-dry-run}
+      PM_RESTORE_TEST_DATABASE_BUDGET_BYTES: ${PM_RESTORE_TEST_DATABASE_BUDGET_BYTES:-0}
     secrets: [postgres_backup_password, postgres_restore_password, backup_key]
     volumes:
       - backups:/backups

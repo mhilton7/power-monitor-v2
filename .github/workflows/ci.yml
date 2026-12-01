@@ -230,7 +230,7 @@ jobs:
           --build-time 1970-01-01T00:00:00Z
           --frontend-version 0.1.0-rc.1
           --frontend-asset-id "ci-${GITHUB_SHA:0:16}"
-          --database-revision 20260829_0020
+          --database-revision 20261130_0023
           --firmware-release-url https://github.com/mhilton7/power-monitor-sensor-headless/releases/tag/v0.1.0-rc.28
           --firmware-tag v0.1.0-rc.28
           --firmware-revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -299,7 +299,7 @@ jobs:
           image="local/power-monitor-v2-gateway:${GITHUB_SHA}"
           test -z "$(docker run --rm --entrypoint /usr/sbin/getcap "$image" /usr/bin/caddy)"
           version="$(docker run --rm "$image" caddy version)"
-          [[ "$version" == "v2.11.4-pmv2.1 v2.11.4 h1:XKxkMTgNSizEvKG6QHue6cAsFOteU2qA61w2tKkCWi0=" ]]
+          [[ "$version" == "v2.11.9-pmv2.1 v2.11.9 h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE=" ]]
           test -z "$(docker run --rm "$image" caddy list-modules --skip-standard)"
           install -d -m 0700 "${RUNNER_TEMP}/gateway-runtime-test"
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 \

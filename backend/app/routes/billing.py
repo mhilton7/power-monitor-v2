@@ -1144,8 +1144,8 @@ async def billing_overview(
         version = selected_rate[1] if selected_rate else None
         plan = selected_rate[2] if selected_rate else None
         estimates = (
-            await session.scalars(
-                select(BillingEstimate)
+            await session.execute(
+                select(BillingEstimate, BillingEstimateSelection)
                 .join(
                     BillingEstimateSelection,
                     BillingEstimateSelection.billing_estimate_id == BillingEstimate.id,
@@ -1589,7 +1589,7 @@ async def billing_overview(
         home_estimate = next(
             (
                 estimate
-                for estimate in estimates
+                for estimate, _selection in estimates
                 if home_total_branch is not None
                 and estimate.scope_id == home_total_branch.id
                 and estimate.scope_kind == "full_account"
@@ -1902,7 +1902,12 @@ async def billing_overview(
                         "member_device_ids": estimate.member_device_ids,
                         "rate_plan_version_id": estimate.rate_plan_version_id,
                         "scope_start_utc": estimate.scope_start_utc,
-                        "scope_end_utc": estimate.scope_end_utc,
+                        "scope_end_utc": aware_utc(
+                            selection.live_scope_end_utc
+                            if selection.live_billing_estimate_id == estimate.id
+                            and selection.live_scope_end_utc is not None
+                            else estimate.scope_end_utc
+                        ),
                         "sensor_energy_kwh": Decimal(estimate.sensor_energy_mwh)
                         / Decimal(1_000_000),
                         "energy_cost": Decimal(estimate.energy_cost_microdollars)
@@ -1911,11 +1916,21 @@ async def billing_overview(
                         / Decimal(1_000_000),
                         "credits": Decimal(estimate.credit_microdollars) / Decimal(1_000_000),
                         "total": Decimal(estimate.total_microdollars) / Decimal(1_000_000),
-                        "completeness": estimate.completeness,
-                        "missing_intervals": estimate.missing_intervals,
+                        "completeness": (
+                            selection.live_completeness
+                            if selection.live_billing_estimate_id == estimate.id
+                            and selection.live_completeness is not None
+                            else estimate.completeness
+                        ),
+                        "missing_intervals": (
+                            selection.live_missing_intervals
+                            if selection.live_billing_estimate_id == estimate.id
+                            and selection.live_missing_intervals is not None
+                            else estimate.missing_intervals
+                        ),
                         "calculated_at": estimate.calculated_at,
                     }
-                    for estimate in estimates
+                    for estimate, selection in estimates
                 ],
             }
         )

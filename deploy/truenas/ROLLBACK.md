@@ -1,7 +1,6 @@
 # Roll back PowerMeter V2 on TrueNAS
 
-> This UI-oriented source document is prepared for v0.1.0-rc.31. Public rc.30 and earlier releases
-> and immutable older releases retain their own attached instructions. Never
+> This UI-oriented source document is prepared for v0.1.0-rc.32. Public rc.31 and earlier releases retain their own attached instructions. Never
 > combine asset sets.
 
 Rollback must be proved independently of forward migration. A report showing
@@ -22,14 +21,14 @@ read a database touched by the new release.
 
 ## Restored rollback only
 
-A direct application-only rollback from v0.1.0-rc.31 to an earlier public
-release is unauthorized without a separate recovery test. Rc.29 uses Alembic
-head `20260829_0020`; revision 0020 safely drops only disposable per-user
+A direct application-only rollback from v0.1.0-rc.32 to an earlier public
+release is unauthorized without a separate recovery test. RC32 uses `20261130_0023` and RC31 uses
+`20260829_0020`. Revision 0020 safely drops only disposable per-user
 notification view state, while revision 0019 refuses to discard customized billing
 configuration, revision 0018 refuses to remove lifecycle or catalog
 evidence that cannot be represented safely, and revision 0017 deliberately refuses to remove accepted
 stateless telemetry, History, or cutover evidence. A forward-migration gate
-cannot prove that older binaries correctly handle state touched by rc.31;
+cannot prove that older binaries correctly handle state touched by rc.32;
 `not_exercised_github_hosted_smoke`
 is not rollback evidence. The immutable server rc.2 and rc.4 tags have no
 GitHub Releases and are not predecessors.

@@ -626,7 +626,7 @@ def test_gateway_go_docker_fallback_is_pinned_read_only_and_locally_approved(
         "if($joined -like '--host npipe:* info --format*'){"
         "Write-Output 'desktop|Docker Desktop';exit 0}\n"
         "if($joined -like '--host npipe:* run *'){"
-        "if($joined -notlike '*golang:1.26.6-alpine3.23@sha256:*'){exit 31};"
+        "if($joined -notlike '*golang:1.26.11-alpine3.23@sha256:*'){exit 31};"
         "if($joined -notlike '*destination=/workspace,readonly*'){exit 32};"
         "if($joined -notlike '*GOTOOLCHAIN=local*'){exit 33};"
         "if($joined -like '*.secrets*'){exit 34};exit 0}\n"

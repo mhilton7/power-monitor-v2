@@ -36,6 +36,7 @@ from ..models import (
     user_home_scopes,
 )
 from ..security.auth import CurrentUser, require_permission
+from ..services.storage_status import read_storage_status, storage_status_fresh
 
 router = APIRouter(prefix="/api/v1", tags=["system"])
 
@@ -514,11 +515,17 @@ async def system_health(
         )
         or 0
     )
+    storage = read_storage_status(settings.log_dir) if "system.manage" in user.permissions else None
     return {
         "generated_at": now,
         "version": VERSION,
         "protocol": PROTOCOL_ID,
         "database": "reachable",
+        "storage": (
+            storage.model_dump(mode="json")
+            if storage and storage_status_fresh(storage, now)
+            else None
+        ),
         "frontend": {
             **({"version": frontend_version} if frontend_version else {}),
             **({"commit": frontend_revision} if frontend_revision else {}),

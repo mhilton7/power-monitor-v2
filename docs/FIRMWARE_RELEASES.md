@@ -105,7 +105,7 @@ deterministic build number 25. The signed server rc.22 tag and workflow run
 release assembly was skipped, so there is no server rc.22 Release or generated
 YAML. None of that evidence is moved or relabeled.
 
-Coordinated firmware rc.31 must name server `v0.1.0-rc.31`, retain
+Public coordinated firmware rc.31 names server `v0.1.0-rc.31`, retain
 `pm-protocol/1.0.0`, declare `pm-telemetry/2.0.0`, and bind generated OpenAPI
 SHA-256
 `c7d2ef230f4e3f183251cd010731a122875cddf24cce829da69dfd8ffb0c3c74`. Public RC20 build number is 23, RC22 build number 25,
@@ -114,9 +114,13 @@ deterministic build number 34. It
 retains the stateless runtime, anchors successful telemetry to fixed cadence
 deadlines so HTTPS latency does not create artificial missing samples, keeps
 only one in-flight and one newest pending sample in RAM, and preserves existing
-NVS identity/configuration through the schema-v1 layout. RC31 metadata and
-artifacts must be created, signed, published, and independently verified before
-the server rc.31 tag is created.
+NVS identity/configuration through the schema-v1 layout.
+
+Coordinated firmware rc.32 uses build 35, retains the RC31 sensor runtime,
+and names server `v0.1.0-rc.32`. It binds server OpenAPI SHA-256
+`9d7aaafa453441f8c46141b9a31e3dd46f7399fbd31396ac3ee57aa98bb19f17`. Publish and
+independently verify the signed firmware artifacts before creating the
+server rc.32 tag. The server storage repair requires no sensor reflash.
 
 All firmware candidates retain hardware-certification status `pending`.
 Marked-unit identity/electrical evidence, TLS/HMAC, OTA install/rollback,

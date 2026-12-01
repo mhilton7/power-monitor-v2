@@ -13,17 +13,12 @@ valid signed server `v0.1.0-rc.4` tag
 is historical failed prepublication evidence, not a Release. Hardware execution
 confirmed that firmware rc.1 through rc.5 crash in the main stack before
 provisioning. Public `v0.1.0-rc.16` is installation evidence for the prior
-  durable sensor-backlog architecture. Candidate `v0.1.0-rc.31` retains
-`pm-protocol/1.0.0`, retains `pm-telemetry/2.0.0`, and retains the Alembic head at
-`20260829_0020`. It retains PostgreSQL telemetry and History ownership, removes
-active microSD/backlog behavior from new firmware, preserves
-NVS identity/configuration, and adds Main-service History and exact tiered
-Billing. Firmware and server rc.16 remain immutable and must not be relabeled.
-Firmware rc.17 is immutable failed-candidate evidence because its public
-compatibility record omitted the telemetry protocol binding. The exact
-  firmware rc.31 metadata and artifacts must be published and independently
-  verified before the server rc.31 tag is created; server
-publication still requires every automated gate to pass.
+  durable sensor-backlog architecture. Public `v0.1.0-rc.31` retains
+`pm-protocol/1.0.0`, `pm-telemetry/2.0.0`, and Alembic `20260829_0020`.
+RC32 keeps both protocols and advances Alembic to `20261130_0023`. Its exact
+coordinated firmware artifacts must be published and independently verified
+before the server tag is created. Server publication requires every
+nonphysical release gate to pass.
 Stable publication remains blocked until physical hardware, TLS,
 OTA-install/rollback, and soak certification from the actual marked unit
 passes.
@@ -43,6 +38,16 @@ passes.
 Missing, skipped without an approved reason, stale, or failed evidence blocks stable release.
 
 ## Current candidate state
+
+RC32 repairs storage growth while retaining the existing deployment and
+protocols. The new Alembic head is `20261130_0023`. The generated server
+OpenAPI SHA-256 is
+`9d7aaafa453441f8c46141b9a31e3dd46f7399fbd31396ac3ee57aa98bb19f17`. Coordinated firmware RC32
+uses release build 35 with the RC31 sensor runtime. The packaged
+`STORAGE_REPAIR.md` describes measured growth, explicit cleanup eligibility,
+and the recovery procedure. Public RC31's signed assets remain immutable.
+
+### Previous release evidence
 
 `v0.1.0-rc.12` remains the immutable public server release and is installable
 with its own attached eight-service assets and instructions. The signed server
@@ -92,7 +97,7 @@ failed deterministically because a published bill-derived day-sensitive rate
 required a missing authoritative holiday calendar. Release assembly was
 skipped, so server rc.22 has no GitHub Release or generated YAML.
 
-Candidate rc.31 repairs current account/time-aware pricing and bounded live
+Public rc.31 repairs current account/time-aware pricing and bounded live
 chart scheduling while preserving RC30's timestamp-based manual ranges (see
 docs/TESTING.md for the measured repair evidence). It keeps the server as durable owner of independently accepted
 telemetry and active History. Firmware keeps one in-flight and one newest
@@ -166,8 +171,8 @@ Release assets include manifest, digest-pinned YAML, SBOMs/attestations,
 test/security/migration reports, checksums, installation/upgrade/rollback
 guides, the tracked Windows SMB staging helper, the auditable initializer
 source embedded in the API image, and release notes. The GitHub Release
-cross-links the compatible firmware release. Coordinated rc.31 publishes under
-a new immutable tag without rewriting rc.30 or any earlier release.
+cross-links the compatible firmware release. Coordinated rc.32 publishes under its own immutable tag. Public RC31
+and earlier releases retain their existing assets.
 
 ### Release-candidate publication order
 
@@ -188,7 +193,7 @@ Never tag a feature-branch commit. Publish an RC only in this order:
    ```
 
 3. Publish and independently verify the coordinated signed firmware
-   `v0.1.0-rc.31` release first. Set the server repository variable
+   `v0.1.0-rc.32` release first. Set the server repository variable
    `COMPATIBLE_FIRMWARE_TAG` to that exact tag and verify its immutable release
    metadata before creating the server tag.
 4. With the release signing key and local allowed-signers policy configured,
@@ -197,10 +202,10 @@ Never tag a feature-branch commit. Publish an RC only in this order:
 
    ```bash
    release_commit="$(git rev-parse HEAD)"
-   git tag -s -m 'PowerMeter V2 0.1.0-rc.31' v0.1.0-rc.31 "$release_commit"
-   git verify-tag v0.1.0-rc.31
-   test "$(git rev-parse 'v0.1.0-rc.31^{commit}')" = "$release_commit"
-   git push origin refs/tags/v0.1.0-rc.31
+   git tag -s -m 'PowerMeter V2 0.1.0-rc.32' v0.1.0-rc.32 "$release_commit"
+   git verify-tag v0.1.0-rc.32
+   test "$(git rev-parse 'v0.1.0-rc.32^{commit}')" = "$release_commit"
+   git push origin refs/tags/v0.1.0-rc.32
    ```
 
 The tagged workflow independently requires the pushed ref to resolve to an

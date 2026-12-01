@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Self
 from uuid import uuid4
 
 import pytest
@@ -29,7 +30,9 @@ from backend.app.models import (
     TelemetryEnergyEvent,
     User,
     UtilityAccount,
+    aware_utc,
 )
+from backend.app.routes import billing as billing_route
 from backend.app.schemas.device import DurableReading, ReadingBatchRequest
 from backend.app.services.ingestion import ingest_batch
 from backend.app.services.rate_workflow import (
@@ -639,6 +642,143 @@ async def test_verified_full_account_aggregate_applies_baseline_once(
         await session.flush()
         assert await calculate_billing_estimates(session, now=start + timedelta(minutes=1)) == 0
         assert await session.scalar(select(func.count(BillingEstimateSelection.scope_id))) == 0
+
+
+@pytest.mark.asyncio
+async def test_estimate_clock_projection_preserves_money_and_immutable_revisions(
+    owner_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first_end = datetime(2026, 11, 2, 5, 0, tzinfo=UTC)
+    cycle_start = datetime(2026, 11, 1, 7, 0, tzinfo=UTC)
+    local_midnight = datetime(2026, 11, 2, 8, 0, tzinfo=UTC)
+    current_time = first_end
+
+    class BillingClock(datetime):
+        @classmethod
+        def now(cls, tz: object = None) -> Self:
+            return cls.fromtimestamp(current_time.timestamp(), current_time.tzinfo)
+
+    monkeypatch.setattr(billing_route, "datetime", BillingClock)
+    async with session_factory() as session:
+        home = await session.scalar(select(Home))
+        account = await session.scalar(select(UtilityAccount))
+        user_id = await session.scalar(select(User.id))
+        assert home is not None and account is not None and user_id is not None
+        account.cost_scope = "full_account"
+        device = Device(
+            home_id=home.id,
+            friendly_name="Main",
+            pzem_variant="pzem004t-v4-classic-candidate",
+            ct_rating_a=Decimal("100"),
+            measurement_scope="full_account",
+        )
+        plan = RatePlan(name="Single rate", utility_name="SCE", rate_class="test")
+        session.add_all((device, plan))
+        await session.flush()
+        version = await _published_rate(
+            session,
+            plan=plan,
+            version_number=1,
+            effective_start=datetime(2026, 1, 1, tzinfo=UTC),
+            price=Decimal("0.40"),
+            daily_fixed_charge=Decimal("0.79"),
+        )
+        session.add(
+            RateAssignment(
+                utility_account_id=account.id,
+                rate_plan_version_id=version.id,
+                effective_start=version.effective_start,
+                assigned_by_user_id=user_id,
+            )
+        )
+        interval = await _interval(
+            session,
+            device=device,
+            start=first_end - timedelta(minutes=1),
+            energy_mwh=750_000,
+        )
+        assert await calculate_pending_costs(session) == 1
+        assert await calculate_billing_estimates(session, now=first_end) == 1
+        await session.commit()
+        original = await session.scalar(select(BillingEstimate))
+        assert original is not None
+        assert aware_utc(original.scope_end_utc) == first_end
+        assert original.missing_intervals == 1319
+        assert original.total_microdollars == 1_090_000
+        original_id = original.id
+        interval_id = interval.id
+
+    async with session_factory() as session:
+        for minute in range(1, 101):
+            current_time = first_end + timedelta(minutes=minute)
+            assert await calculate_billing_estimates(session, now=current_time) == 0
+            await session.commit()
+        assert await session.scalar(select(func.count(BillingEstimate.id))) == 1
+        assert await session.scalar(select(func.count(CostRun.id))) == 2
+        assert await session.scalar(select(func.count(BillingEstimateSelection.scope_id))) == 1
+
+    response = await owner_client.get("/api/v1/billing")
+    assert response.status_code == 200, response.text
+    (projected,) = response.json()["accounts"][0]["estimates"]
+    assert projected["id"] == original_id
+    assert datetime.fromisoformat(projected["scope_end_utc"]) == current_time
+    assert Decimal(str(projected["energy_cost"])) == Decimal("0.30")
+    assert Decimal(str(projected["fixed_charge"])) == Decimal("0.79")
+    assert Decimal(str(projected["total"])) == Decimal("1.09")
+    assert Decimal(str(projected["completeness"])) == Decimal("0.000704")
+    assert projected["missing_intervals"] == 1419
+
+    async with session_factory() as session:
+        # DST adds an hour of expected coverage. Local midnight still advances
+        # the fixed daily service charge even if no sensor data arrived.
+        assert await calculate_billing_estimates(session, now=local_midnight) == 1
+        await session.commit()
+        selection = await session.scalar(select(BillingEstimateSelection))
+        assert selection is not None and selection.billing_estimate_id != original_id
+        midnight = await session.get(BillingEstimate, selection.billing_estimate_id)
+        assert midnight is not None
+        assert aware_utc(midnight.scope_start_utc) == cycle_start
+        assert midnight.missing_intervals == 1499
+        assert midnight.total_microdollars == 1_880_000
+
+        # A source-coverage correction at the same minute and same energy/cost
+        # must still create a revision even if the selected interval cost ID is unchanged.
+        corrected_interval = await session.get(NormalizedInterval, interval_id)
+        assert corrected_interval is not None
+        corrected_interval.completeness = Decimal("0.5")
+        await session.flush()
+        assert await calculate_billing_estimates(session, now=local_midnight) == 1
+        await session.commit()
+        corrected = await session.get(BillingEstimate, selection.billing_estimate_id)
+        assert corrected is not None and corrected.id != midnight.id
+        assert corrected.total_microdollars == midnight.total_microdollars
+        assert corrected.completeness == Decimal("0.000333")
+        assert await session.scalar(select(func.count(BillingEstimate.id))) == 3
+        assert await session.scalar(select(func.count(CostRun.id))) == 4
+        preserved = await session.get(BillingEstimate, original_id)
+        assert preserved is not None and preserved.missing_intervals == 1319
+        assert aware_utc(preserved.scope_end_utc) == first_end
+        corrected_id = corrected.id
+
+        # An older worker can update the selection pointer without writing the
+        # new live columns. Readers must fall back to the selected snapshot.
+        selection.billing_estimate_id = original_id
+        await session.commit()
+    response = await owner_client.get("/api/v1/billing")
+    assert response.status_code == 200, response.text
+    (fallback,) = response.json()["accounts"][0]["estimates"]
+    assert fallback["id"] == original_id
+    assert datetime.fromisoformat(fallback["scope_end_utc"]) == first_end
+    assert fallback["missing_intervals"] == 1319
+
+    async with session_factory() as session:
+        # Re-selecting an identical historical snapshot is also idempotent.
+        assert await calculate_billing_estimates(session, now=local_midnight) == 0
+        await session.commit()
+        selection = await session.scalar(select(BillingEstimateSelection))
+        assert selection is not None
+        assert selection.billing_estimate_id == selection.live_billing_estimate_id == corrected_id
 
 
 @pytest.mark.asyncio

@@ -62,7 +62,7 @@ export function SettingsPage() {
       {selected === 'backups' && <BackupSettings backup={backups.data} loading={backups.isLoading} error={backups.error} />}
       {selected === 'appearance' && <AppearanceSettings />}
       {selected === 'privacy' && <DataPrivacySettings />}
-      {selected === 'health' && <HealthSettings homeId={selectedHomeId} health={health.data} devices={devices.data?.devices ?? []} loading={health.isLoading} error={health.error} />}
+      {selected === 'health' && <HealthSettings homeId={selectedHomeId} health={health.data} devices={devices.data?.devices ?? []} loading={health.isLoading} error={health.error} showStorage={can('system.manage')} />}
       {selected === 'logs' && <LogsSettings />}
     </div></div>
   </div>;
@@ -549,7 +549,7 @@ function acceptedSampleWindow(count: number | undefined, seconds: number | undef
   return `${count} accepted sample${count === 1 ? '' : 's'} in the last ${duration}`;
 }
 
-function HealthSettings({ homeId, health, devices, loading, error }: { homeId: string; health: Awaited<ReturnType<typeof api.health>> | undefined; devices: DeviceDetail[]; loading: boolean; error: unknown }) {
+function HealthSettings({ homeId, health, devices, loading, error, showStorage }: { homeId: string; health: Awaited<ReturnType<typeof api.health>> | undefined; devices: DeviceDetail[]; loading: boolean; error: unknown; showStorage: boolean }) {
   const [copyState, setCopyState] = useState<'copied' | 'failed' | null>(null);
   if (loading) return <Card title="Diagnostics"><Loading /></Card>;
   if (error) return <ErrorState error={error} />;
@@ -574,6 +574,7 @@ function HealthSettings({ homeId, health, devices, loading, error }: { homeId: s
       </div>
       <details className="technical-details"><summary>Technical details</summary><dl><div><dt>Internal home ID</dt><dd><code>{homeId || 'No active home'}</code> <button type="button" className="text-button" onClick={() => void copyHomeId()} disabled={!homeId}>Copy</button>{copyState === 'copied' && <span role="status"> Copied</span>}{copyState === 'failed' && <span role="alert"> Copy unavailable</span>}</dd></div><div><dt>Frontend image</dt><dd>{health.frontend?.image_name ?? 'Not reported'}</dd></div><div><dt>Backend image</dt><dd>{health.backend?.image_name ?? 'Not reported'}</dd></div><div><dt>Cache version</dt><dd>{health.frontend?.cache_version ?? 'No service worker; shell responses must revalidate'}</dd></div></dl></details>
     </Card>
+    {showStorage && <StorageHealth storage={health.storage} />}
     <Card title="Sensor delivery" eyebrow="Direct server connection">
       <div className="service-grid">{health.sensors.map((sensor) => {
         const detail = devices.find((device) => device.id === sensor.device_id);
@@ -588,6 +589,32 @@ function HealthSettings({ homeId, health, devices, loading, error }: { homeId: s
       })}</div>
     </Card>
   </>;
+}
+
+function StorageHealth({ storage }: { storage: Awaited<ReturnType<typeof api.health>>['storage'] }) {
+  if (!storage) return <Card title="Storage"><p>Waiting for a recent worker storage sample.</p></Card>;
+  const delta = storage.database_delta_bytes;
+  const cleanup = storage.last_history_cleanup_at;
+  return <Card title="Storage">
+    {(storage.pressure === 'warning' || storage.pressure === 'critical') && <Notice kind="warning">
+      {storage.pressure === 'critical' ? 'Critical storage pressure. Historical rebuild and History maintenance are paused. ' : 'Storage headroom is low. '}
+      Check the app dataset, parent quota, and snapshots in TrueNAS.
+    </Notice>}
+    <div className="detail-grid build-identity-grid"><section><h3>Usage</h3><dl>
+      <div><dt>PostgreSQL database</dt><dd>{bytes(storage.database_bytes)}</dd></div>
+      <div><dt>Recent database change</dt><dd>{delta === null || storage.database_delta_seconds === null ? 'Awaiting a second sample' : `${delta < 0 ? '−' : '+'}${bytes(Math.abs(delta))} over ${Math.round(storage.database_delta_seconds / 60)} min`}</dd></div>
+      <div><dt>Application log files</dt><dd>{bytes(storage.application_log_bytes)}</dd></div>
+      <div><dt>Backup archive files</dt><dd>{bytes(storage.backup_archive_bytes)}</dd></div>
+      <div><dt>Backup staging files</dt><dd>{bytes(storage.backup_staging_bytes)}</dd></div>
+    </dl></section><section><h3>Maintenance</h3><dl>
+      <div><dt>Visible application mount free</dt><dd>{bytes(storage.visible_free_bytes.application)}</dd></div>
+      <div><dt>Visible backup mount free</dt><dd>{bytes(storage.visible_free_bytes.backup)}</dd></div>
+      <div><dt>Free space warning / critical</dt><dd>{bytes(storage.warning_free_bytes)} / {bytes(storage.critical_free_bytes)}</dd></div>
+      <div><dt>Configured derived History retention</dt><dd>{storage.history_retention_days.map((days) => days === null ? 'Unlimited' : `${days} days`).join(', ') || 'No home policy saved'}</dd></div>
+      <div><dt>Last History cleanup</dt><dd>{cleanup ? `${dateTime(cleanup)} · ${storage.last_history_cleanup_failed ? 'Failed, retry scheduled' : `${storage.last_history_cleanup_deleted ?? 0} deleted`}` : 'Awaiting a maintenance pass'}</dd></div>
+    </dl></section></div>
+    <p>Sampled {dateTime(storage.sampled_at)}. Dataset quotas and snapshot usage are available in TrueNAS.</p>
+  </Card>;
 }
 
 function LogsSettings() {
